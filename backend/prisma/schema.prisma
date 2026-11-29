@@ -1,0 +1,247 @@
+// KisanDirect — Production Prisma schema (PostgreSQL)
+// NOTE: The prototype server (src/) runs on an in-memory seeded store so it works
+// with zero external services during a hackathon demo. This schema documents the
+// real production data model described in the spec and is ready to use:
+//   1. Set DATABASE_URL in .env
+//   2. npx prisma generate
+//   3. npx prisma db push
+//   4. Point src/data/store.ts's repository functions at Prisma Client instead of memory.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  FARMER
+  BUYER
+  ADMIN
+}
+
+enum QualityGrade {
+  A
+  B
+  C
+}
+
+enum ListingStatus {
+  ACTIVE
+  SOLD_OUT
+  EXPIRED
+}
+
+enum OrderStatus {
+  PENDING
+  ACCEPTED
+  PACKED
+  PICKED_UP
+  IN_TRANSIT
+  DELIVERED
+  COMPLETED
+  CANCELLED
+}
+
+enum PaymentStatus {
+  PENDING
+  HELD
+  RELEASED
+  REFUNDED
+}
+
+enum DemandTrend {
+  INCREASING
+  STABLE
+  DECREASING
+}
+
+model User {
+  id           String   @id @default(uuid())
+  email        String   @unique
+  passwordHash String
+  role         Role
+  name         String
+  phone        String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  farmerProfile FarmerProfile?
+  buyerProfile  BuyerProfile?
+  notifications Notification[]
+}
+
+model FarmerProfile {
+  id        String   @id @default(uuid())
+  userId    String   @unique
+  user      User     @relation(fields: [userId], references: [id])
+  location  String
+  rating    Float    @default(4.5)
+  fpoId     String?
+  fpo       FPO?     @relation(fields: [fpoId], references: [id])
+  createdAt DateTime @default(now())
+
+  listings ProduceListing[]
+}
+
+model BuyerProfile {
+  id           String   @id @default(uuid())
+  userId       String   @unique
+  user         User     @relation(fields: [userId], references: [id])
+  businessName String?
+  location     String
+  createdAt    DateTime @default(now())
+
+  orders Order[]
+}
+
+model FPO {
+  id        String   @id @default(uuid())
+  name      String
+  location  String
+  createdAt DateTime @default(now())
+
+  farmers FarmerProfile[]
+}
+
+model Product {
+  id       String @id @default(uuid())
+  name     String @unique
+  category String
+  unit     String @default("kg")
+
+  listings ProduceListing[]
+}
+
+model ProduceListing {
+  id             String        @id @default(uuid())
+  farmerId       String
+  farmer         FarmerProfile @relation(fields: [farmerId], references: [id])
+  productId      String
+  product        Product       @relation(fields: [productId], references: [id])
+  quantityKg     Float
+  expectedPrice  Float
+  harvestDate    DateTime
+  location       String
+  quality        QualityGrade
+  imageUrl       String?
+  status         ListingStatus @default(ACTIVE)
+  createdAt      DateTime      @default(now())
+
+  orderItems OrderItem[]
+}
+
+model Order {
+  id             String      @id @default(uuid())
+  buyerId        String
+  buyer          BuyerProfile @relation(fields: [buyerId], references: [id])
+  subtotal       Float
+  logisticsFee   Float
+  platformFee    Float
+  total          Float
+  status         OrderStatus @default(PENDING)
+  isBulk         Boolean     @default(false)
+  createdAt      DateTime    @default(now())
+  updatedAt      DateTime    @updatedAt
+
+  items       OrderItem[]
+  payment     Payment?
+  delivery    Delivery?
+}
+
+model OrderItem {
+  id         String          @id @default(uuid())
+  orderId    String
+  order      Order           @relation(fields: [orderId], references: [id])
+  listingId  String
+  listing    ProduceListing  @relation(fields: [listingId], references: [id])
+  quantityKg Float
+  priceKg    Float
+}
+
+model Payment {
+  id        String        @id @default(uuid())
+  orderId   String        @unique
+  order     Order         @relation(fields: [orderId], references: [id])
+  amount    Float
+  status    PaymentStatus @default(PENDING)
+  createdAt DateTime      @default(now())
+  releasedAt DateTime?
+
+  escrow EscrowTransaction?
+}
+
+model EscrowTransaction {
+  id        String        @id @default(uuid())
+  paymentId String        @unique
+  payment   Payment       @relation(fields: [paymentId], references: [id])
+  status    PaymentStatus @default(HELD)
+  heldAt    DateTime      @default(now())
+  releasedAt DateTime?
+}
+
+model Delivery {
+  id        String   @id @default(uuid())
+  orderId   String   @unique
+  order     Order    @relation(fields: [orderId], references: [id])
+  vehicleId String?
+  vehicle   Vehicle? @relation(fields: [vehicleId], references: [id])
+  routeId   String?
+  route     Route?   @relation(fields: [routeId], references: [id])
+  status    OrderStatus @default(PENDING)
+  etaMinutes Int?
+  createdAt DateTime @default(now())
+}
+
+model Vehicle {
+  id         String @id @default(uuid())
+  name       String
+  capacityKg Float
+  plate      String
+
+  deliveries Delivery[]
+}
+
+model Route {
+  id              String   @id @default(uuid())
+  originalKm      Float
+  optimizedKm     Float
+  estimatedCost   Float
+  estimatedSaved  Float
+  createdAt       DateTime @default(now())
+
+  deliveries Delivery[]
+}
+
+model DemandPrediction {
+  id             String      @id @default(uuid())
+  crop           String
+  region         String
+  currentTonsDay Float
+  predictedTonsDay Float
+  trend          DemandTrend
+  confidence     Float
+  createdAt      DateTime    @default(now())
+}
+
+model PricePrediction {
+  id               String   @id @default(uuid())
+  crop             String
+  region           String
+  currentPriceKg   Float
+  predictedPriceKg Float
+  recommendedMinKg Float
+  recommendedMaxKg Float
+  createdAt        DateTime @default(now())
+}
+
+model Notification {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id])
+  message   String
+  read      Boolean  @default(false)
+  createdAt DateTime @default(now())
+}
